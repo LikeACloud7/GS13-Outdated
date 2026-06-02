@@ -31,7 +31,9 @@
 	var/burst_size = 1					//how large a burst is
 	var/fire_delay = 0					//rate of fire for burst firing and semi auto
 	var/firing_burst = 0				//Prevent the weapon from firing again while already firing
+	var/firing_burst_until = 0			//world.time fallback for recovering from a missed burst timer
 	var/semicd = 0						//cooldown handler
+	var/semicd_until = 0				//world.time fallback for recovering from a missed semiauto timer
 	var/weapon_weight = WEAPON_LIGHT	//currently only used for inaccuracy
 	var/spread = 0						//Spread induced by the gun itself.
 	var/randomspread = 1				//Set to 0 for shotguns. This is used for weapons that don't fire all their bullets at once.
@@ -71,6 +73,13 @@
 	if(gun_light)
 		alight = new /datum/action/item_action/toggle_gunlight(src)
 	build_zooming()
+
+/obj/item/gun/proc/recover_fire_state()
+	if(semicd && semicd_until && world.time >= semicd_until)
+		reset_semicd()
+	if(firing_burst && firing_burst_until && world.time >= firing_burst_until)
+		firing_burst = FALSE
+		firing_burst_until = 0
 
 
 /obj/item/gun/CheckParts(list/parts_list)
@@ -141,6 +150,7 @@
 	. = ..()
 	if(!target)
 		return
+	recover_fire_state()
 	if(firing_burst)
 		return
 	if(flag) //It's adjacent, is the user, or is on the user's person
@@ -221,10 +231,12 @@
 /obj/item/gun/proc/process_burst(mob/living/user, atom/target, message = TRUE, params=null, zone_override = "", sprd = 0, randomized_gun_spread = 0, randomized_bonus_spread = 0, rand_spr = 0, iteration = 0)
 	if(!user || !firing_burst)
 		firing_burst = FALSE
+		firing_burst_until = 0
 		return FALSE
 	if(!issilicon(user))
 		if(iteration > 1 && !(user.is_holding(src))) //for burst firing
 			firing_burst = FALSE
+			firing_burst_until = 0
 			return FALSE
 	if(chambered && chambered.BB)
 		if(HAS_TRAIT(user, TRAIT_PACIFISM)) // If the user has the pacifist trait, then they won't be able to fire [src] if the round chambered inside of [src] is lethal.
@@ -239,6 +251,7 @@
 		if(!chambered.fire_casing(target, user, params, ,suppressed, zone_override, sprd))
 			shoot_with_empty_chamber(user)
 			firing_burst = FALSE
+			firing_burst_until = 0
 			return FALSE
 		else
 			if(get_dist(user, target) <= 1) //Making sure whether the target is in vicinity for the pointblank shot
@@ -247,9 +260,11 @@
 				shoot_live_shot(user, 0, target, message)
 			if (iteration >= burst_size)
 				firing_burst = FALSE
+				firing_burst_until = 0
 	else
 		shoot_with_empty_chamber(user)
 		firing_burst = FALSE
+		firing_burst_until = 0
 		return FALSE
 	process_chamber(user)
 	update_icon()
@@ -258,6 +273,7 @@
 /obj/item/gun/proc/process_fire(atom/target, mob/living/user, message = TRUE, params = null, zone_override = "", bonus_spread = 0)
 	add_fingerprint(user)
 
+	recover_fire_state()
 	if(semicd)
 		return
 
@@ -272,6 +288,7 @@
 
 	if(burst_size > 1)
 		firing_burst = TRUE
+		firing_burst_until = world.time + max(1, fire_delay * burst_size)
 		for(var/i = 1 to burst_size)
 			addtimer(CALLBACK(src,PROC_REF(process_burst), user, target, message, params, zone_override, sprd, randomized_gun_spread, randomized_bonus_spread, rand_spr, i), fire_delay * (i - 1))
 	else
@@ -296,6 +313,7 @@
 		process_chamber(user)
 		update_icon()
 		semicd = TRUE
+		semicd_until = world.time + max(1, fire_delay)
 		addtimer(CALLBACK(src,PROC_REF(reset_semicd)), fire_delay)
 
 	if(user)
@@ -309,6 +327,7 @@
 
 /obj/item/gun/proc/reset_semicd()
 	semicd = FALSE
+	semicd_until = 0
 
 /obj/item/gun/attack(mob/M as mob, mob/user)
 	if(user.a_intent == INTENT_HARM) //Flogging
@@ -445,6 +464,7 @@
 			"<span class='userdanger'>[user] points [src] at your head, ready to pull the trigger...</span>")
 
 	semicd = TRUE
+	semicd_until = world.time + 120
 
 	if(!bypass_timer && (!do_mob(user, target, 120) || user.zone_selected != BODY_ZONE_PRECISE_MOUTH))
 		if(user)
@@ -453,9 +473,11 @@
 			else if(target && target.Adjacent(user))
 				target.visible_message("<span class='notice'>[user] has decided to spare [target]</span>", "<span class='notice'>[user] has decided to spare your life!</span>")
 		semicd = FALSE
+		semicd_until = 0
 		return
 
 	semicd = FALSE
+	semicd_until = 0
 
 	target.visible_message("<span class='warning'>[user] pulls the trigger!</span>", "<span class='userdanger'>[user] pulls the trigger!</span>")
 
